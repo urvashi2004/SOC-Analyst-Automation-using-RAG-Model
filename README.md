@@ -11,9 +11,9 @@ This project leverages state-of-the-art AI models and vector search technologies
 - Automated log analysis and categorization
 - Real-time threat detection with reduced latency
 - Interactive dashboard for log visualization
-- AI-powered insights using LAMA 3.1
-- Efficient vector search using FAISS
-- Advanced text preprocessing with BERT-based embeddings
+- AI-powered insights using a local Qwen model or hosted model APIs
+- Persistent vector search using Qdrant
+- Local embeddings using `nomic-embed-text` through Ollama
 
 ## Architecture
 
@@ -32,9 +32,9 @@ The system implements a sophisticated pipeline combining several cutting-edge te
    - Advanced preprocessing for enhanced accuracy
 
 3. **Vector Storage and Search**
-   - FAISS-powered vector database
-   - Efficient similarity search capabilities
-   - Optimized for large-scale log data
+   - Qdrant-backed vector database with Docker persistence
+   - Configurable local or hosted embeddings
+   - Similarity search over uploaded log chunks
 
 4. **AI Analysis Engine**
    - LAMA 3.1 integration
@@ -59,6 +59,18 @@ source env_name/bin/activate  # On Windows: env_name\Scripts\activate
 pip install -r requirements.txt
 ```
 
+## Recommended local inference setup
+
+The backend now supports a small local Qwen model through Ollama, optional Groq/OpenAI-compatible model APIs, and Qdrant for persistent vector search. See [backend/README.md](./backend/README.md) for the complete setup.
+
+The shortest path after installing Python and Ollama is:
+
+```bash
+ollama pull qwen2.5:3b
+ollama pull nomic-embed-text
+cd backend && ./setup_local.sh
+```
+
 
 ## Usage
 
@@ -78,10 +90,9 @@ python app.py
 ## Dependencies
 
 - Python 3.8+
-- LAMA 3.1
-- FAISS
-- Nomic Embedded Text
-- BERT Transformers
+- Qwen via Ollama, or Groq/OpenAI-compatible APIs
+- Qdrant
+- Nomic Embedded Text via Ollama
 - React + Vite
 - Fast API
 - Additional requirements listed in `requirements.txt`

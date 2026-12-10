@@ -1,1 +1,10 @@
-node_modules/
+backend/.env
+backend/.venv/
+backend/venv/
+backend/.qdrant/
+backend/venv
+backend/__pycache__/
+backend/**/__pycache__/
+backend/uploads/*
+!.gitkeep
+.DS_Store

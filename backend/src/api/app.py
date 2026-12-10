@@ -3,12 +3,16 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 import os
 import shutil
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
 from src.loaders.text_loader import load_text_file
 from src.loaders.csv_loader import load_csv_file
 from src.chains.retrieval_qa import prepare_vectorstore
 from langchain.chains import RetrievalQA
 from langchain_core.prompts import PromptTemplate
-from langchain_ollama.llms import OllamaLLM
+from src.chains.model_provider import create_llm
 from fastapi.middleware.cors import CORSMiddleware
 
 # Initialize FastAPI app
@@ -27,7 +31,7 @@ app.add_middleware(
 vectorstore = None
 qa_chain = None
 
-UPLOAD_DIRECTORY = "./uploads"
+UPLOAD_DIRECTORY = os.getenv("UPLOAD_DIRECTORY", str(Path(__file__).resolve().parents[2] / "uploads"))
 if not os.path.exists(UPLOAD_DIRECTORY):
     os.makedirs(UPLOAD_DIRECTORY)
 
@@ -45,7 +49,8 @@ async def upload_file(file: UploadFile = File(...)):
     global vectorstore, qa_chain
 
     # Save the uploaded file
-    file_path = os.path.join(UPLOAD_DIRECTORY, file.filename)
+    safe_filename = os.path.basename(file.filename or "upload")
+    file_path = os.path.join(UPLOAD_DIRECTORY, safe_filename)
     try:
         with open(file_path, "wb") as f:
             shutil.copyfileobj(file.file, f)
@@ -53,7 +58,7 @@ async def upload_file(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=f"Error saving file: {e}")
 
     # Determine file type and load data
-    ext = os.path.splitext(file.filename)[1].lower()
+    ext = os.path.splitext(safe_filename)[1].lower()
     try:
         if ext in [".txt", ".log", ".md"]:
             data = load_text_file(file_path)
@@ -77,7 +82,8 @@ async def upload_file(file: UploadFile = File(...)):
             template=template,
         )
 
-        llm = OllamaLLM(model="llama3.1")
+        # Keep the model configurable because Groq periodically deprecates models.
+        llm = create_llm()
         qa_chain = RetrievalQA.from_chain_type(
             llm,
             retriever=vectorstore.as_retriever(),
@@ -118,3 +124,13 @@ def read_root():
     Root endpoint for API health check.
     """
     return {"message": "SOC Level 1 log analysis API is running. Upload a file to get started."}
+
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "ok",
+        "model_provider": os.getenv("MODEL_PROVIDER", "ollama"),
+        "embedding_provider": os.getenv("EMBEDDING_PROVIDER", "ollama"),
+        "qdrant_url": os.getenv("QDRANT_URL", "http://localhost:6333"),
+    }

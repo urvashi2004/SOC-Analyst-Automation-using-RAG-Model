@@ -1,14 +1,56 @@
 from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_community.vectorstores import FAISS
-from langchain_community.embeddings import OllamaEmbeddings
-from src.utils.suppress_stdout import SuppressStdout
+import os
+from pathlib import Path
 
-def prepare_vectorstore(data, model_name="nomic-embed-text"):
-    text_splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=0)
+from qdrant_client import QdrantClient
+from qdrant_client.http.models import Distance, VectorParams
+from langchain_qdrant import QdrantVectorStore
+
+from .model_provider import create_embeddings
+
+def prepare_vectorstore(data):
+    text_splitter = RecursiveCharacterTextSplitter(chunk_size=700, chunk_overlap=100)
     all_splits = text_splitter.split_documents(data)
 
-    with SuppressStdout():
-        local_embeddings = OllamaEmbeddings(model=model_name)
-        vectorstore = FAISS.from_documents(all_splits, local_embeddings)
+    embeddings = create_embeddings()
+    collection_name = os.getenv("QDRANT_COLLECTION", "soc_logs")
 
-    return vectorstore
+    # Embedded mode is the default so the project works without Docker,
+    # macOS upgrades, or a separately running Qdrant server. The Qdrant
+    # collection is persisted under backend/.qdrant/.
+    if os.getenv("QDRANT_MODE", "local").strip().lower() == "local":
+        storage_path = Path(
+            os.getenv(
+                "QDRANT_PATH",
+                str(Path(__file__).resolve().parents[2] / ".qdrant"),
+            )
+        )
+        storage_path.mkdir(parents=True, exist_ok=True)
+        client = QdrantClient(path=str(storage_path))
+        if client.collection_exists(collection_name):
+            client.delete_collection(collection_name)
+
+        # Older qdrant-client/langchain-qdrant combinations do not create
+        # collections when QdrantVectorStore is constructed with a client.
+        # Create it explicitly using the selected embedding model's size.
+        vector_size = len(embeddings.embed_query("dimension probe"))
+        client.create_collection(
+            collection_name=collection_name,
+            vectors_config=VectorParams(size=vector_size, distance=Distance.COSINE),
+        )
+
+        vectorstore = QdrantVectorStore(
+            client=client,
+            collection_name=collection_name,
+            embedding=embeddings,
+        )
+        vectorstore.add_documents(all_splits)
+        return vectorstore
+
+    return QdrantVectorStore.from_documents(
+        all_splits,
+        embeddings,
+        url=os.getenv("QDRANT_URL", "http://localhost:6333"),
+        collection_name=collection_name,
+        force_recreate=True,
+    )
