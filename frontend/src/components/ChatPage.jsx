@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   Clock,
   Search,
+  X,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { useHistoryManager } from "./HistoryManager";
@@ -20,6 +21,64 @@ const ErrorAlert = ({ message }) => (
     <p className="text-sm">{message}</p>
   </div>
 );
+
+const parseCsv = (content) => {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index];
+    const nextCharacter = content[index + 1];
+
+    if (character === '"') {
+      if (quoted && nextCharacter === '"') {
+        cell += '"';
+        index += 1;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (character === "," && !quoted) {
+      row.push(cell);
+      cell = "";
+    } else if ((character === "\n" || character === "\r") && !quoted) {
+      if (character === "\r" && nextCharacter === "\n") index += 1;
+      row.push(cell);
+      if (row.some((value) => value.trim() !== "")) rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += character;
+    }
+  }
+
+  if (cell !== "" || row.length > 0) {
+    row.push(cell);
+    if (row.some((value) => value.trim() !== "")) rows.push(row);
+  }
+
+  return rows;
+};
+
+const parseTextRows = (content) => {
+  const windowsLogPattern =
+    /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\s*([^\s]+)\s+([^\s]+)\s+(.*)$/;
+
+  return [
+    ["Line", "Timestamp", "Level", "Component", "Content"],
+    ...content.split(/\r?\n/).map((line, index) => {
+      const match = line.match(windowsLogPattern);
+
+      if (match) {
+        const [, timestamp, level, component, logContent] = match;
+        return [String(index + 1), timestamp, level, component, logContent];
+      }
+
+      return [String(index + 1), "", "", "", line];
+    }),
+  ];
+};
 
 const ChatMessage = ({
   text,
@@ -143,6 +202,14 @@ const QuerySuggestion = ({ text, onClick }) => (
 
 export default function ChatPage() {
   const location = useLocation();
+  const fileName = location.state?.fileName || "Uploaded file";
+  const fileContent = location.state?.fileContent || "";
+  const isCsv = fileName.toLowerCase().endsWith(".csv");
+  const csvRows = isCsv ? parseCsv(fileContent) : [];
+  const textRows = !isCsv ? parseTextRows(fileContent) : [];
+  const previewRows = isCsv ? csvRows : textRows;
+  const [isFileExpanded, setIsFileExpanded] = useState(false);
+  const [fileFilter, setFileFilter] = useState("");
   // const { updateHistory } = useHistoryManager();
   const historyId = location.state?.historyId;
 
@@ -175,6 +242,27 @@ export default function ChatPage() {
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  useEffect(() => {
+    const handleEscape = (event) => {
+      if (event.key === "Escape") setIsFileExpanded(false);
+    };
+
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, []);
+
+  const normalizedFileFilter = fileFilter.trim().toLowerCase();
+  const filteredPreviewRows = normalizedFileFilter
+    ? [
+        previewRows[0] || [],
+        ...previewRows.slice(1).filter((row) =>
+          row.some((value) =>
+            String(value).toLowerCase().includes(normalizedFileFilter)
+          )
+        ),
+      ]
+    : previewRows;
 
   const queryRAG = async (query) => {
     try {
@@ -245,7 +333,7 @@ export default function ChatPage() {
     <div className="h-screen flex flex-col bg-gradient-to-b from-gray-900 to-gray-800">
       <header className="border-b border-gray-700 bg-gray-900/50 backdrop-blur-sm sticky top-0 z-10">
         <div className="max-w-7xl mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <a
                 href="/"
@@ -260,7 +348,9 @@ export default function ChatPage() {
                   Security Log Analysis
                 </h1>
               </div>
-              <div className="flex items-center gap-2">
+            </div>
+            <div className="ml-auto flex items-center gap-4">
+              {error && <ErrorAlert message={error} />}
                 <Link
                   to="/dashboard"
                   className="flex items-center gap-2 text-gray-400 hover:text-white"
@@ -268,12 +358,99 @@ export default function ChatPage() {
                   <Clock className="w-5 h-5" />
                   View Dashboard
                 </Link>
-              </div>
+              {fileContent && (
+                <button
+                  type="button"
+                  onClick={() => setIsFileExpanded(true)}
+                  className="rounded-lg border border-blue-400/40 bg-blue-500/10 px-3 py-2 text-sm text-blue-300 transition-colors hover:bg-blue-500/20 hover:text-white"
+                >
+                  Expand file
+                </button>
+              )}
             </div>
-            {error && <ErrorAlert message={error} />}
           </div>
         </div>
       </header>
+
+      {isFileExpanded && fileContent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview of ${fileName}`}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setIsFileExpanded(false);
+          }}
+        >
+          <div className="flex h-[80vh] w-[80vw] max-w-[1400px] flex-col overflow-hidden rounded-xl border border-gray-600 bg-gray-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-gray-700 px-5 py-4">
+              <div>
+                <h2 className="text-lg font-semibold text-white">{fileName}</h2>
+                <p className="text-xs text-gray-400">
+                  {isCsv
+                    ? "CSV spreadsheet preview"
+                    : "Text file preview · parsed log fields"}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
+                  <input
+                    type="search"
+                    value={fileFilter}
+                    onChange={(event) => setFileFilter(event.target.value)}
+                    placeholder={isCsv ? "Filter rows..." : "Search lines..."}
+                    aria-label={`Filter ${fileName}`}
+                    className="w-56 rounded-lg border border-gray-700 bg-gray-800 py-2 pl-9 pr-3 text-sm text-white placeholder-gray-500 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsFileExpanded(false)}
+                  className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-800 hover:text-white"
+                  aria-label="Close file preview"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-auto p-4">
+              <table className="min-w-full border-collapse text-left text-sm text-gray-200">
+                <tbody>
+                  {filteredPreviewRows.map((row, rowIndex) => (
+                    <tr
+                      key={`row-${rowIndex}`}
+                      className={
+                        rowIndex === 0
+                          ? "bg-blue-500/15"
+                          : "hover:bg-gray-800/70"
+                      }
+                    >
+                      {row.map((value, cellIndex) => {
+                        const Cell = rowIndex === 0 ? "th" : "td";
+                        return (
+                          <Cell
+                            key={`cell-${rowIndex}-${cellIndex}`}
+                            className="border border-gray-700 px-3 py-2 align-top whitespace-pre-wrap"
+                          >
+                            {value}
+                          </Cell>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {normalizedFileFilter && filteredPreviewRows.length === 1 && (
+                <p className="p-4 text-sm text-gray-400">
+                  No matching rows found.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 overflow-hidden">
         <div className="h-full max-w-7xl mx-auto px-4 py-6">

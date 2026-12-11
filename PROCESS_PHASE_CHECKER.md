@@ -339,6 +339,7 @@ Before adding more agents, improve the output contract:
 
 - [x] Return source chunk text and stable source identifiers with every answer through `sources` and `source_count`.
 - [x] Display retrieved evidence sources in the React chat response under “Evidence sources”.
+- [x] Add an `Expand file` button beside `View Dashboard` after upload; preview CSV, TXT, and MD files as spreadsheet-style tables in an 80vw × 80vh modal with row filtering.
 - [x] Require the model to distinguish summary, evidence, and uncertainty in the answer prompt.
 - [ ] Add structured fields such as `severity`, `entities`, `time_window`, `likely_cause`, and `evidence`.
 - [ ] Add tests for prompt injection inside log lines; logs are data, not instructions.
@@ -347,6 +348,8 @@ Before adding more agents, improve the output contract:
 Acceptance gate: a reviewer can trace every important claim back to retrieved log evidence.
 
 Implementation: [`backend/src/api/app.py`](./backend/src/api/app.py) now returns `response`, `sources`, and `source_count`. Each source includes an ID, chunk content, and loader metadata. [`frontend/src/components/ChatPage.jsx`](./frontend/src/components/ChatPage.jsx) displays those sources under each bot response. The API still returns the existing `response` field.
+
+File preview implementation: [`frontend/src/components/HomePage.jsx`](./frontend/src/components/HomePage.jsx) carries the processed file content into the chat route, and [`frontend/src/components/ChatPage.jsx`](./frontend/src/components/ChatPage.jsx) renders the modal preview. CSV files retain their columns; TXT, MD, and other text files are rendered as `Line`, `Timestamp`, `Level`, `Component`, and `Content` rows when the log format is recognized. Unrecognized text lines remain in the `Content` column. The search field filters any visible row by matching all cell text. The modal closes with the close button, backdrop click, or Escape.
 
 Verification command after restarting the API:
 

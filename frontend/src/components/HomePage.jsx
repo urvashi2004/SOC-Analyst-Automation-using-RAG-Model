@@ -95,9 +95,15 @@ const HomePage = () => {
             setSuccess(
               "File processed successfully! RAG model is ready for queries."
             );
+            const fileContent = await file.text();
             // Wait for state updates to complete
             setTimeout(() => {
-              navigate("/chat", { state: { fileName: file.name } });
+              navigate("/chat", {
+                state: {
+                  fileName: file.name,
+                  fileContent,
+                },
+              });
             }, 1000);
           }
         } catch (err) {
