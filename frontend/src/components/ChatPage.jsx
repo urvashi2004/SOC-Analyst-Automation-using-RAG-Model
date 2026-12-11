@@ -21,7 +21,13 @@ const ErrorAlert = ({ message }) => (
   </div>
 );
 
-const ChatMessage = ({ text, isBot, timestamp = new Date(), error }) => {
+const ChatMessage = ({
+  text,
+  isBot,
+  timestamp = new Date(),
+  error,
+  sources = [],
+}) => {
   const isError = text.toLowerCase().includes("critical error") || error;
 
   return (
@@ -92,6 +98,28 @@ const ChatMessage = ({ text, isBot, timestamp = new Date(), error }) => {
               )}
             </div>
           </div>
+          {isBot && sources.length > 0 && (
+            <details className="w-full text-xs text-gray-400">
+              <summary className="cursor-pointer hover:text-gray-200">
+                Evidence sources ({sources.length})
+              </summary>
+              <div className="mt-2 space-y-2">
+                {sources.map((source) => (
+                  <div
+                    key={source.id}
+                    className="rounded border border-gray-700 bg-gray-800/70 p-2"
+                  >
+                    <div className="mb-1 text-gray-500">
+                      {source.id} · {source.metadata?.source || "uploaded log"}
+                    </div>
+                    <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-gray-300">
+                      {source.content}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
           <div className="flex items-center gap-2 text-xs text-gray-500">
             <Clock className="w-3 h-3" />
             {timestamp.toLocaleTimeString()}
@@ -186,12 +214,13 @@ export default function ChatPage() {
     setIsLoading(true);
 
     try {
-      const { response } = await queryRAG(userMessage);
+      const { response, sources = [] } = await queryRAG(userMessage);
 
       setMessages((prev) => [
         ...prev,
         {
           text: response,
+          sources,
           isBot: true,
           timestamp: new Date(),
         },

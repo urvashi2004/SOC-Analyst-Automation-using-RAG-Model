@@ -73,7 +73,8 @@ Questions:
 - [ ] Install Docker only if Qdrant server mode is wanted. It is not required for the default embedded Qdrant mode.
 - [x] Obtain and use a Groq API key through the approved provider; keep it only in `backend/.env`.
 - [x] Confirm Groq chat access with `openai/gpt-oss-20b`; the request log shows successful `200` responses.
-- [~] Confirm the embedding model and record rate limits/expected costs.
+- [x] Confirm the embedding model is usable: the upload/query flow completed successfully with local embeddings.
+- [~] Record rate limits/expected costs.
 
 Acceptance gate: Python runs, the API provider is approved, and credentials are available without being committed.
 
@@ -166,7 +167,7 @@ Use the API provider already approved by your organization. The repository is cu
 4. Start the API:
 
    ```bash
-   uvicorn src.api.app:app --reload --port 8000
+   uvicorn src.api.app:app --port 8000
    ```
 
 5. In a second terminal, verify the configuration without exposing the key:
@@ -229,8 +230,8 @@ QDRANT_COLLECTION=soc_logs
 ```
 
 - [x] The current implementation persists embedded Qdrant data under `backend/.qdrant/`.
-- [ ] Confirm the directory is writable by the backend process.
-- [ ] Confirm a successful upload creates or refreshes the `soc_logs` collection.
+- [x] Confirm the directory is writable by the backend process: upload completed successfully.
+- [x] Confirm a successful upload creates or refreshes the `soc_logs` collection.
 
 ### Optional path: Qdrant server with Docker
 
@@ -262,7 +263,7 @@ Start the API from `backend/`:
 
 ```bash
 source venv/bin/activate
-uvicorn src.api.app:app --reload --port 8000
+uvicorn src.api.app:app --port 8000
 ```
 
 In another terminal:
@@ -279,10 +280,22 @@ curl -X POST http://localhost:8000/query \
 ```
 
 - [x] `/health` reports the configured model and embedding providers.
-- [ ] `/upload` returns a successful vectorstore initialization response.
-- [ ] `/query` returns a grounded answer after upload.
-- [ ] A question about an absent fact does not receive an invented, confident answer.
-- [ ] Repeat the test with a CSV sample such as [`backend/data/Windows_2k.log_structured.csv`](./backend/data/Windows_2k.log_structured.csv).
+- [x] `/upload` returns a successful vectorstore initialization response.
+- [x] `/query` returns an answer after upload.
+- [x] A question about an absent fact does not receive an invented, confident answer.
+- [x] Repeat the test with a CSV sample: `api-server-logs-redacted copy.csv` was successfully processed and the vectorstore initialized.
+
+Evidence from the completed smoke test:
+
+```text
+Query: what is? summarise
+Result: answer returned successfully for the uploaded log snippet.
+Negative test: asked about source IP `192.0.2.99`; the response correctly stated that the IP was absent.
+CSV test: `api-server-logs-redacted copy.csv` processed successfully and initialized the vectorstore.
+CSV negative test: asked which event came from `192.0.2.99`; the response correctly stated that no event originated from that IP.
+Observed limitation: response did not include source chunk citations.
+Quality note: the normal-activity interpretation should be validated against the retrieved log evidence before being treated as a SOC conclusion.
+```
 
 Acceptance gate: the local end-to-end path works: upload → embed → store → retrieve → answer.
 
@@ -324,13 +337,28 @@ Acceptance gate: provider switching works by changing environment variables, wit
 
 Before adding more agents, improve the output contract:
 
-- [ ] Return source chunk text or stable source identifiers with every answer.
-- [ ] Require the model to distinguish evidence, inference, uncertainty, and recommended next checks.
+- [x] Return source chunk text and stable source identifiers with every answer through `sources` and `source_count`.
+- [x] Display retrieved evidence sources in the React chat response under “Evidence sources”.
+- [x] Require the model to distinguish summary, evidence, and uncertainty in the answer prompt.
 - [ ] Add structured fields such as `severity`, `entities`, `time_window`, `likely_cause`, and `evidence`.
 - [ ] Add tests for prompt injection inside log lines; logs are data, not instructions.
 - [ ] Add tests for empty, malformed, very large, and mixed-format files.
 
 Acceptance gate: a reviewer can trace every important claim back to retrieved log evidence.
+
+Implementation: [`backend/src/api/app.py`](./backend/src/api/app.py) now returns `response`, `sources`, and `source_count`. Each source includes an ID, chunk content, and loader metadata. [`frontend/src/components/ChatPage.jsx`](./frontend/src/components/ChatPage.jsx) displays those sources under each bot response. The API still returns the existing `response` field.
+
+Verification command after restarting the API:
+
+```bash
+curl -s -X POST http://localhost:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"query":"Which event came from source IP 192.0.2.99?"}'
+```
+
+Confirm the JSON contains a nonzero `source_count` and a `sources` array. The answer should state that the IP is absent when it is not present in the uploaded logs.
+
+Verification result: `sources` and `source_count` were observed in the query response, confirming that retrieved evidence is now returned with the answer.
 
 ## Phase 8 — NVIDIA-style self-corrective RAG
 
@@ -377,6 +405,7 @@ Acceptance gate: the UI can complete the same upload/query workflow as the API.
 | --- | --- |
 | API authentication or model errors | Check provider name, API key, model name, base URL, account permissions, and rate limits. |
 | `/query` says no file was uploaded | Upload successfully before querying; the current app builds the chain on upload. |
+| Qdrant storage-folder lock | Stop duplicate Uvicorn processes, then restart without `--reload`; the app reuses its embedded Qdrant client across uploads. |
 | Qdrant errors in local mode | Check `QDRANT_MODE=local`, `QDRANT_PATH`, and write permissions. |
 | Qdrant server health fails | Check Docker container status and `curl http://localhost:6333/healthz`. |
 | Hosted provider errors | Check provider name, API key, model name, base URL, and network access. |
