@@ -1,8 +1,8 @@
-# SOC Log RAG: Local Inference Process Phase Checker
+# SOC Log RAG: API Inference Process Phase Checker
 
 Use this document as the implementation and verification checklist for the requested laptop setup:
 
-`Python environment → Ollama/Qwen → embeddings → Qdrant → RAG API → optional hosted model → self-corrective RAG`
+`Python environment → API model → embeddings → Qdrant → RAG API → self-corrective RAG`
 
 This checklist is based on:
 
@@ -24,7 +24,7 @@ user question → retrieval → grounded answer from chat model
              later: grade → rewrite → retrieve again → answer
 ```
 
-The repository currently implements file upload, text/CSV loading, chunking, embeddings, Qdrant retrieval, and answer generation. The NVIDIA-style hybrid BM25 retrieval, reranking, relevance grading, and query-rewrite loop are later phases in this checklist.
+The repository currently implements file upload, text/CSV loading, chunking, embeddings, Qdrant retrieval, and answer generation. This version of the checklist assumes inference is provided through an approved hosted or OpenAI-compatible API. The NVIDIA-style hybrid BM25 retrieval, reranking, relevance grading, and query-rewrite loop are later phases.
 
 ## Status legend
 
@@ -37,9 +37,9 @@ Record commands, errors, model choices, and dates in the evidence fields. Do not
 
 ## Phase 0 — Scope and safety
 
-- [x] Confirm the goal: analyze local security logs with a small local model.
-- [x] Keep hosted APIs optional; local Ollama is the default path.
-- [ ] Decide whether logs may leave the laptop. If not, use Ollama for both chat and embeddings.
+- [x] Confirm the goal: analyze security logs using an approved API-based model.
+- [ ] Confirm the approved model provider, endpoint, model name, retention policy, and data-processing terms.
+- [ ] Decide which logs are allowed to leave the laptop; use only redacted or approved test data with API providers.
 - [ ] Remove or redact passwords, tokens, API keys, personal data, and production secrets from test logs.
 - [ ] Define a small evaluation set of 5–10 questions with expected evidence from the sample logs.
 
@@ -54,31 +54,30 @@ Data-handling decision:
 Questions:
 ```
 
-## Phase 1 — Laptop prerequisites
+## Phase 1 — Laptop and API prerequisites
 
-- [ ] Verify Python 3.10+:
+- [x] Verify Python 3.10+: Python 3.12 runs successfully in the project venv.
 
   ```bash
   python3 --version
   ```
 
-- [ ] Verify Node.js 18+ and npm if the React UI is required:
+- [x] Node.js 18+ is installed (`v24.16.0`).
+- [!] npm is present but currently blocked by the local macOS developer-tools configuration; it is only required for the optional React UI.
 
   ```bash
   node --version
   npm --version
   ```
 
-- [ ] Install [Ollama](https://ollama.com/download) and verify:
-
-  ```bash
-  ollama --version
-  ollama list
-  ```
-
 - [ ] Install Docker only if Qdrant server mode is wanted. It is not required for the default embedded Qdrant mode.
+- [x] Obtain and use a Groq API key through the approved provider; keep it only in `backend/.env`.
+- [x] Confirm Groq chat access with `openai/gpt-oss-20b`; the request log shows successful `200` responses.
+- [~] Confirm the embedding model and record rate limits/expected costs.
 
-Acceptance gate: Python runs, and Ollama is installed and reachable.
+Acceptance gate: Python runs, the API provider is approved, and credentials are available without being committed.
+
+Current verification result: Python 3.12 runs successfully in the user's project terminal. Docker is not installed, which is acceptable when using embedded Qdrant.
 
 Evidence / notes:
 
@@ -86,7 +85,12 @@ Evidence / notes:
 OS:
 Python:
 Node/npm:
-Ollama:
+API provider and endpoint: Groq API
+Chat model: openai/gpt-oss-20b
+API result: HTTP 200 responses observed
+Rejected model: llama-3.1-8b-instant returned HTTP 404 model_not_found
+Embedding model:
+Rate limits/cost:
 Docker (optional):
 ```
 
@@ -102,55 +106,114 @@ python --version
 python -c "import fastapi, langchain, qdrant_client; print('Python dependencies import successfully')"
 ```
 
-- [x] Use [`backend/setup_local.sh`](./backend/setup_local.sh) to create the virtual environment and install [`backend/requirement.txt`](./backend/requirement.txt).
-- [ ] Confirm the shell prompt shows the backend virtual environment.
-- [ ] Confirm `backend/.env` exists and is not committed.
+- [x] Use [`backend/setup_local.sh`](./backend/setup_local.sh) to create the virtual environment and install [`backend/requirement.txt`](./backend/requirement.txt); dependencies installed successfully.
+- [x] Confirm the shell prompt shows the backend virtual environment.
+- [x] Confirm `backend/.env` exists and is ignored by Git.
+- [x] Confirm the dependency import smoke test succeeds: `fastapi`, `langchain`, and `qdrant_client` imported successfully.
 - [ ] Confirm secrets are only in `backend/.env`, never in source or Markdown.
 
 Acceptance gate: dependency installation and imports succeed inside the project virtual environment.
 
-## Phase 3 — Local Ollama inference
+Current verification result: Phase 2 completed successfully in the user's terminal with Python 3.12 and the dependency import smoke test.
 
-Start Ollama if it is not already running:
+### Repair a venv with missing `python` and `pip`
 
-```bash
-ollama serve
-```
-
-In another terminal, pull the small chat and embedding models:
+If activation succeeds but `python` and `pip` both report `command not found`, deactivate the broken environment and recreate it with the working Homebrew Python executable:
 
 ```bash
-ollama pull qwen2.5:3b
-ollama pull nomic-embed-text
-ollama list
+deactivate 2>/dev/null || true
+/opt/homebrew/bin/python3.12 --version
+/opt/homebrew/bin/python3.12 -m venv --clear venv
+source venv/bin/activate
+python --version
+python -m pip install --upgrade pip
+python -m pip install -r requirement.txt
+python -c "import fastapi, langchain, qdrant_client; print('Dependencies OK')"
 ```
 
-Smoke-test chat inference:
+If `/opt/homebrew/bin/python3.12` does not exist, install or repair Python 3.12 with Homebrew first, then rerun the commands above. Use `python -m pip`, not `pip install requirement.txt`; the `-r` flag tells pip to read the dependency file.
 
-```bash
-ollama run qwen2.5:3b "Reply with exactly: local inference works"
-```
+## Next step after Phase 2 — Complete Phase 3
 
-Verify [`backend/.env.example`](./backend/.env.example) or `backend/.env` contains:
+Use the API provider already approved by your organization. The repository is currently configured for Groq plus local embeddings, so the shortest path is:
+
+1. Activate the environment:
+
+   ```bash
+   cd backend
+   source venv/bin/activate
+   ```
+
+2. Remove the packages that were installed from the old dependency list:
+
+   ```bash
+   python -m pip uninstall -y langchain-ollama ollama
+   ```
+
+3. Open `backend/.env` and confirm it contains the real approved provider settings. Do not paste the API key into this checklist. For Groq, the required shape is:
+
+   ```dotenv
+   MODEL_PROVIDER=groq
+   GROQ_API_KEY=your-approved-key
+   GROQ_MODEL=openai/gpt-oss-20b
+   EMBEDDING_PROVIDER=local
+   EMBEDDING_MODEL=all-MiniLM-L6-v2
+   MODEL_TEMPERATURE=0
+   QDRANT_MODE=local
+   QDRANT_PATH=./.qdrant
+   ```
+
+4. Start the API:
+
+   ```bash
+   uvicorn src.api.app:app --reload --port 8000
+   ```
+
+5. In a second terminal, verify the configuration without exposing the key:
+
+   ```bash
+   curl http://localhost:8000/health
+   ```
+
+6. If `/health` is correct, continue to Phase 4 and test upload plus query using the commands in Phase 5.
+
+## Phase 3 — API-based model inference
+
+Use one of the provider configurations supported by [`backend/src/chains/model_provider.py`](./backend/src/chains/model_provider.py). For example, with an OpenAI-compatible endpoint:
 
 ```dotenv
-MODEL_PROVIDER=ollama
-MODEL_NAME=qwen2.5:3b
-EMBEDDING_PROVIDER=ollama
-EMBEDDING_MODEL=nomic-embed-text
-OLLAMA_BASE_URL=http://localhost:11434
+MODEL_PROVIDER=openai-compatible
+MODEL_NAME=approved-chat-model
+OPENAI_API_KEY=replace-me
+OPENAI_BASE_URL=https://approved-provider.example/v1
+EMBEDDING_PROVIDER=openai-compatible
+EMBEDDING_MODEL=approved-embedding-model
 MODEL_TEMPERATURE=0
 ```
 
-Acceptance gate: Qwen returns a response and the embedding model is listed locally.
+Alternatively, use the supported Groq configuration:
+
+```dotenv
+MODEL_PROVIDER=groq
+GROQ_API_KEY=replace-me
+GROQ_MODEL=openai/gpt-oss-20b
+EMBEDDING_PROVIDER=local
+EMBEDDING_MODEL=all-MiniLM-L6-v2
+MODEL_TEMPERATURE=0
+```
+
+Smoke-test the provider through the application after Phase 5, using a non-sensitive fixture. Do not paste API keys into shell history, tickets, or this document.
+
+Acceptance gate: the approved API returns a response and embeddings can be generated with the selected embedding provider.
 
 Evidence / notes:
 
 ```text
+API provider:
 Chat model:
 Embedding model:
 Approximate response latency:
-Approximate memory usage:
+Estimated cost per test:
 ```
 
 ## Phase 4 — Qdrant vector database
@@ -225,7 +288,7 @@ Acceptance gate: the local end-to-end path works: upload → embed → store →
 
 Implementation references: [`backend/src/api/app.py`](./backend/src/api/app.py), [`backend/src/chains/model_provider.py`](./backend/src/chains/model_provider.py), and [`backend/src/chains/retrieval_qa.py`](./backend/src/chains/retrieval_qa.py).
 
-## Phase 6 — Optional API-model fallback
+## Phase 6 — API provider validation
 
 Do not enable this phase for sensitive logs without approval of the provider's data policy.
 
@@ -234,7 +297,7 @@ Do not enable this phase for sensitive logs without approval of the provider's d
 ```dotenv
 MODEL_PROVIDER=groq
 GROQ_API_KEY=replace-me
-GROQ_MODEL=llama-3.1-8b-instant
+GROQ_MODEL=openai/gpt-oss-20b
 EMBEDDING_PROVIDER=local
 EMBEDDING_MODEL=all-MiniLM-L6-v2
 ```
@@ -252,10 +315,10 @@ EMBEDDING_MODEL=text-embedding-3-small
 
 - [ ] Test one hosted configuration with a non-sensitive fixture.
 - [ ] Confirm the API key is loaded from `.env` and never printed.
-- [ ] Compare answer quality, latency, cost, and privacy against Ollama.
-- [ ] Restore the local configuration after testing if local-only operation is preferred.
+- [ ] Compare answer quality, latency, cost, and privacy against the approved baseline provider.
+- [ ] Remove or rotate temporary credentials after testing if required by policy.
 
-Acceptance gate: provider switching works by changing environment variables, without source-code edits.
+Acceptance gate: provider switching works by changing environment variables, without source-code edits, and every selected provider is approved for the test data.
 
 ## Phase 7 — Make answers SOC-useful
 
@@ -312,19 +375,18 @@ Acceptance gate: the UI can complete the same upload/query workflow as the API.
 
 | Symptom | Check |
 | --- | --- |
-| `connection refused` on port 11434 | Start Ollama or verify `OLLAMA_BASE_URL`. |
-| Model not found | Run `ollama pull qwen2.5:3b` and `ollama pull nomic-embed-text`. |
+| API authentication or model errors | Check provider name, API key, model name, base URL, account permissions, and rate limits. |
 | `/query` says no file was uploaded | Upload successfully before querying; the current app builds the chain on upload. |
 | Qdrant errors in local mode | Check `QDRANT_MODE=local`, `QDRANT_PATH`, and write permissions. |
 | Qdrant server health fails | Check Docker container status and `curl http://localhost:6333/healthz`. |
 | Hosted provider errors | Check provider name, API key, model name, base URL, and network access. |
-| Slow CPU inference | Use `qwen2.5:1.5b`, reduce test-log size, or use a permitted hosted model. |
+| Slow or expensive inference | Reduce test-log size, lower retrieval `k`, use an approved smaller model, or batch evaluation requests. |
 | Answers are plausible but unsupported | Inspect retrieved chunks, lower temperature, add citations, and do not proceed to self-correction until grounding tests pass. |
 
 ## Final sign-off
 
-- [ ] Local Qwen chat smoke test passes.
-- [ ] Local embeddings smoke test passes.
+- [ ] Approved API chat smoke test passes.
+- [ ] Selected embedding provider smoke test passes.
 - [ ] Qdrant persistence test passes.
 - [ ] API upload/query test passes for `.log` and `.csv`.
 - [ ] At least one absent-fact hallucination test passes.
@@ -332,7 +394,7 @@ Acceptance gate: the UI can complete the same upload/query workflow as the API.
 - [ ] Optional provider fallback is either tested safely or explicitly deferred.
 - [ ] NVIDIA-style phases are marked by their actual implementation status, not by the existence of this checklist.
 
-Final status: `[ ] Not ready`  `[ ] Local MVP ready`  `[ ] API fallback ready`  `[ ] Self-corrective RAG ready`
+Final status: `[ ] Not ready`  `[ ] API MVP ready`  `[ ] Multi-provider ready`  `[ ] Self-corrective RAG ready`
 
 Last verified:
 

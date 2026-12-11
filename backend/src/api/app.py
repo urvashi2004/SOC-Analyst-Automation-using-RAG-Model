@@ -130,7 +130,7 @@ def read_root():
 def health_check():
     return {
         "status": "ok",
-        "model_provider": os.getenv("MODEL_PROVIDER", "ollama"),
-        "embedding_provider": os.getenv("EMBEDDING_PROVIDER", "ollama"),
+        "model_provider": os.getenv("MODEL_PROVIDER", "groq"),
+        "embedding_provider": os.getenv("EMBEDDING_PROVIDER", "local"),
         "qdrant_url": os.getenv("QDRANT_URL", "http://localhost:6333"),
     }

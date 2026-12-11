@@ -6,24 +6,17 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_groq import ChatGroq
 from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_ollama import ChatOllama, OllamaEmbeddings
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
 
 def _provider() -> str:
-    return os.getenv("MODEL_PROVIDER", "ollama").strip().lower()
+    return os.getenv("MODEL_PROVIDER", "groq").strip().lower()
 
 
 def create_llm() -> BaseChatModel:
     provider = _provider()
-    model = os.getenv("MODEL_NAME", "qwen2.5:3b")
+    model = os.getenv("MODEL_NAME", "llama-3.1-8b-instant")
 
-    if provider == "ollama":
-        return ChatOllama(
-            model=model,
-            base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
-            temperature=float(os.getenv("MODEL_TEMPERATURE", "0")),
-        )
     if provider == "groq":
         return ChatGroq(
             model=os.getenv("GROQ_MODEL", model),
@@ -41,15 +34,10 @@ def create_llm() -> BaseChatModel:
 
 
 def create_embeddings() -> Embeddings:
-    provider = os.getenv("EMBEDDING_PROVIDER", "ollama").strip().lower()
+    provider = os.getenv("EMBEDDING_PROVIDER", "local").strip().lower()
     if provider == "local":
         return HuggingFaceEmbeddings(
             model_name=os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
-        )
-    if provider == "ollama":
-        return OllamaEmbeddings(
-            model=os.getenv("EMBEDDING_MODEL", "nomic-embed-text"),
-            base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
         )
     if provider in {"openai", "openai-compatible"}:
         return OpenAIEmbeddings(
