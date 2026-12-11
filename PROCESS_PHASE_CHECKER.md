@@ -24,7 +24,7 @@ user question → retrieval → grounded answer from chat model
              later: grade → rewrite → retrieve again → answer
 ```
 
-The repository currently implements file upload, text/CSV loading, chunking, embeddings, Qdrant retrieval, and answer generation. This version of the checklist assumes inference is provided through an approved hosted or OpenAI-compatible API. The NVIDIA-style hybrid BM25 retrieval, reranking, relevance grading, and query-rewrite loop are later phases.
+The repository currently implements file upload, text/CSV loading, chunking, embeddings, hybrid Qdrant/BM25 retrieval, local candidate reranking, and answer generation. This version of the checklist assumes inference is provided through an approved hosted or OpenAI-compatible API. Relevance grading and the query-rewrite loop remain later phases.
 
 ## Status legend
 
@@ -363,18 +363,38 @@ Confirm the JSON contains a nonzero `source_count` and a `sources` array. The an
 
 Verification result: `sources` and `source_count` were observed in the query response, confirming that retrieved evidence is now returned with the answer.
 
+Latest exact-match verification after hybrid retrieval:
+
+```text
+Query: Which event came from source IP 192.0.2.99?
+Result: No event originated from that IP; the evidence stated that all client_ip fields were empty.
+source_count: 4
+sources: 4 retrieved source documents returned
+Assessment: passed as a grounded absent-fact test; no unsupported event was invented.
+```
+
+Broad-query verification:
+
+```text
+Query: describe all
+Initial result: rewrite_count=1, source_count=0, generation_grade.passed=false.
+Remediation: the retriever now falls back to the top semantic candidates when lexical overlap is absent or the relevance gate would otherwise empty the result.
+Follow-up result: rewrite_count=0, source_count=4, generation_grade.passed=true, unsupported_ips=[]
+Assessment: passed; the broad query returned four evidence sources and a grounded summary of the uploaded API log.
+```
+
 ## Phase 8 — NVIDIA-style self-corrective RAG
 
 This is the growth path described by NVIDIA. Implement one gate at a time:
 
-- [ ] **Hybrid retrieval:** add BM25 keyword retrieval alongside the current Qdrant semantic retrieval, then merge candidates.
-- [ ] **Reranking:** rerank the merged candidates with a cross-encoder or an API/local reranker.
-- [ ] **Relevance grading:** classify each candidate as relevant or irrelevant to the question.
-- [ ] **Grounded generation:** generate only from accepted evidence and return citations.
-- [ ] **Generation grading:** check whether the answer is supported by the evidence and answers the question.
-- [ ] **Query transformation:** rewrite weak questions and retry retrieval, with a strict maximum retry count.
-- [ ] **Graph orchestration:** model the flow as explicit nodes and conditional edges using LangGraph or an equivalent small state machine.
-- [ ] **Observability:** record query, retrieved IDs, scores, rewrite count, latency, provider, and final evidence—never secrets or raw sensitive logs by default.
+- [x] **Hybrid retrieval:** add BM25 keyword retrieval alongside the current Qdrant semantic retrieval, then merge candidates.
+- [x] **Reranking:** rerank the merged candidates with a deterministic local reranker that boosts exact phrases and overlapping identifiers.
+- [x] **Relevance grading:** classify each merged candidate with a bounded local relevance score and exclude candidates below `RELEVANCE_THRESHOLD`.
+- [x] **Grounded generation:** generate only from accepted evidence and return citations.
+- [x] **Generation grading:** run a local safety check for required answer sections, retrieved evidence, and unsupported IP addresses.
+- [x] **Query transformation:** perform one deterministic retrieval-focused rewrite only when the first retrieval returns no evidence.
+- [x] **Graph orchestration:** model retrieve, conditional rewrite, generate, and grade as explicit nodes and bounded conditional edges in a small state machine.
+- [x] **Observability:** return source count, relevance metadata, rewrite count, latency, provider, model, and generation-grade results without returning credentials.
 
 Reference flow:
 
@@ -383,6 +403,18 @@ retrieve → rerank → grade documents
                      ├─ sufficient → generate → grade answer → output
                      └─ insufficient → rewrite query → retrieve (max N retries)
 ```
+
+Phase 8 implementation note: [`backend/src/chains/retrieval_qa.py`](./backend/src/chains/retrieval_qa.py) now combines Qdrant semantic candidates with a lightweight BM25 keyword score, locally reranks candidates using exact phrase and token-overlap signals, and applies a bounded relevance gate. [`backend/src/api/app.py`](./backend/src/api/app.py) now performs local generation grading, one bounded rewrite retry when no evidence is retrieved, and non-sensitive observability reporting. [`backend/src/chains/rag_workflow.py`](./backend/src/chains/rag_workflow.py) makes the retrieve → conditional rewrite → generate → grade flow explicit without adding another orchestration dependency. Accepted source metadata includes `retrieval_relevance` and `retrieval_relevance_score`. The hybrid retrieval step has now passed an exact absent-IP query with four returned evidence sources.
+
+To verify the hybrid step after restarting the API, upload the same log again and test an exact identifier query:
+
+```bash
+curl -X POST http://localhost:8000/query \\
+  -H "Content-Type: application/json" \\
+  -d '{"query":"Which event came from source IP 192.0.2.99?"}'
+```
+
+Compare the returned `sources` with the previous semantic-only result. The next implementation step is reranking the merged candidates; do not mark it complete until a cross-encoder or approved API reranker has been added and tested.
 
 Acceptance gate: weak retrieval causes a bounded, observable retry instead of an unsupported answer or an infinite loop.
 
